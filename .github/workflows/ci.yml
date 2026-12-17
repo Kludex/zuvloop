@@ -79,7 +79,7 @@ jobs:
             zig-test-0.16.0-${{ matrix.os }}-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: zig-test-0.16.0-${{ matrix.os }}-${{ matrix.python-version }}-
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
@@ -207,7 +207,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
@@ -257,7 +257,7 @@ jobs:
         run: echo "CIBW_BUILD=cp314-*" >> "$GITHUB_ENV"
 
       - name: Build and test the release wheel
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_ARCHS: ${{ matrix.archs }}
           CIBW_CACHE_PATH: ${{ runner.temp }}/cibw-cache
@@ -327,7 +327,7 @@ jobs:
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
@@ -369,7 +369,7 @@ jobs:
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
@@ -439,7 +439,7 @@ jobs:
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
@@ -451,7 +451,7 @@ jobs:
       # Walltime, not simulation: an event loop spends its time in syscalls and
       # polling, which instruction counting does not model.
       # The two process benchmarks are mostly kernel time and swing too much on a shared runner, so they stay out.
-      - uses: CodSpeedHQ/action@v5.8.0
+      - uses: CodSpeedHQ/action@v5.8.1
         with:
           mode: walltime
           run: >-
@@ -467,7 +467,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           version: 0.12.3
