@@ -35,17 +35,17 @@ jobs:
             python-version: "3.15t"
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - uses: mlugg/setup-zig@v2.2.1
         if: matrix.os != 'windows-11-arm'
         with:
           use-cache: false
           version: 0.16.0
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@v6.1.0
         id: zig-toolchain
         if: matrix.os == 'windows-11-arm'
         with:
@@ -64,13 +64,13 @@ jobs:
 
       # Saved before any build or test code runs, so nothing later in the job
       # can alter the toolchain the next run restores without re-verifying.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/save@v6.1.0
         if: matrix.os == 'windows-11-arm' && steps.zig-toolchain.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/zig-x86_64-windows
           key: zig-x86_64-windows-${{ hashFiles('scripts/setup-zig-x86_64-windows.ps1') }}
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@v6.1.0
         with:
           path: |
             .zig-cache
@@ -79,7 +79,7 @@ jobs:
             zig-test-0.16.0-${{ matrix.os }}-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: zig-test-0.16.0-${{ matrix.os }}-${{ matrix.python-version }}-
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
@@ -202,17 +202,17 @@ jobs:
             target: aarch64-windows
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@v6.1.0
         id: zig-toolchain
         if: matrix.archs == 'ARM64'
         with:
@@ -228,20 +228,20 @@ jobs:
 
       # Saved before any build or test code runs, so nothing later in the job
       # can alter the toolchain the next run restores without re-verifying.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/save@v6.1.0
         if: matrix.archs == 'ARM64' && steps.zig-toolchain.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/zig-x86_64-windows
           key: zig-x86_64-windows-${{ hashFiles('scripts/setup-zig-x86_64-windows.ps1') }}
 
       - name: Cache cibuildwheel tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ runner.temp }}/cibw-cache
           key: cibuildwheel-4.2.0-${{ matrix.os }}-${{ hashFiles('pyproject.toml') }}
           restore-keys: cibuildwheel-4.2.0-${{ matrix.os }}-
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@v6.1.0
         with:
           path: |
             .zig-cache
@@ -257,7 +257,7 @@ jobs:
         run: echo "CIBW_BUILD=cp314-*" >> "$GITHUB_ENV"
 
       - name: Build and test the release wheel
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_ARCHS: ${{ matrix.archs }}
           CIBW_CACHE_PATH: ${{ runner.temp }}/cibw-cache
@@ -278,7 +278,7 @@ jobs:
       # The workspace is mounted into a container that then runs package code
       # from the index, and a persisted token would be sitting in `.git/config`
       # where that code could read it. Nothing here pushes.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -319,15 +319,15 @@ jobs:
     runs-on: ubuntu-24.04-arm
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - uses: mlugg/setup-zig@v2.2.1
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
@@ -361,15 +361,15 @@ jobs:
         os: [ubuntu-latest, macos-latest]
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - uses: mlugg/setup-zig@v2.2.1
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
@@ -431,15 +431,15 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - uses: mlugg/setup-zig@v2.2.1
         with:
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
@@ -451,7 +451,7 @@ jobs:
       # Walltime, not simulation: an event loop spends its time in syscalls and
       # polling, which instruction counting does not model.
       # The two process benchmarks are mostly kernel time and swing too much on a shared runner, so they stay out.
-      - uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+      - uses: CodSpeedHQ/action@v5.8.0
         with:
           mode: walltime
           run: >-
@@ -463,11 +463,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           version: 0.12.3
@@ -477,14 +477,29 @@ jobs:
       - name: Build docs
         run: ./scripts/docs
 
+  actions-lock:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify actions.lock
+        run: |
+          gh extension install github/gh-actions-lock --pin v0.5.1
+          gh actions-lock --verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   pr-quality:
     name: PR quality gate
     if: always()
-    needs: [test, release-windows, musl, cross-compile, release-safe, docs]
+    needs: [test, release-windows, musl, cross-compile, release-safe, docs, actions-lock]
     runs-on: ubuntu-latest
 
     steps:
       - name: Require every CI job
-        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        uses: re-actors/alls-green@v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}

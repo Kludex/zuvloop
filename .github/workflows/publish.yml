@@ -24,7 +24,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -72,13 +72,13 @@ jobs:
           hardening.yml Native hardening gate
           EOF
 
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - uses: mlugg/setup-zig@v2.2.1
         with:
           # Release checks must not consume a cache written by untrusted PR code.
           use-cache: false
           version: 0.16.0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
           version: 0.12.3
@@ -121,7 +121,7 @@ jobs:
           - os: windows-11-arm
             archs: ARM64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           # hatch-vcs reads the version off the tags, and the default shallow
@@ -131,7 +131,7 @@ jobs:
 
       # cibuildwheel's uv frontend needs uv on PATH; the manylinux containers
       # ship it, the macOS runners do not.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
           version: 0.12.3
@@ -145,12 +145,12 @@ jobs:
         run: ./scripts/setup-zig-x86_64-windows.ps1
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_ARCHS: "${{ matrix.archs }}"
           HATCH_ZIG_TARGET: "${{ matrix.archs == 'ARM64' && 'aarch64-windows' || '' }}"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: "wheels-${{ matrix.os }}"
           path: wheelhouse/*.whl
@@ -163,7 +163,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           # hatch-vcs reads the version off the tags, and the default shallow
@@ -171,7 +171,7 @@ jobs:
           # onto a wheel rather than fail, so this has to be the full history.
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
           version: 0.12.3
@@ -191,7 +191,7 @@ jobs:
           # From outside the repo, so the source tree cannot shadow the install.
           cd /tmp && /tmp/check/bin/python -c "import zuvloop; print(zuvloop.libuv_version())"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -213,18 +213,18 @@ jobs:
       url: https://pypi.org/project/zuvloop
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
           python-version: "3.14"
           version: 0.12.3
 
       - name: Download all distributions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           path: artifacts
           pattern: "{wheels-*,sdist}"
@@ -238,7 +238,7 @@ jobs:
           mv artifacts/*/* dist/
 
       - name: Attest the released distributions
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-path: dist/*
 
@@ -250,14 +250,10 @@ jobs:
             --version "${GITHUB_REF_NAME#v}"
 
       - name: Attest the released distributions with their SBOM
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-path: dist/*
           sbom-path: sbom.cdx.json
 
       - name: Publish to PyPI
-        # SHA-pinned like every other action: this step runs with id-token: write
-        # (OIDC trusted publishing to real PyPI), so a mutable ref is the highest-
-        # value supply-chain target in the repo. Bump with the release tag when
-        # updating.
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        uses: pypa/gh-action-pypi-publish@v1.14.3
