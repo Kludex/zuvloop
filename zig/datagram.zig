@@ -15,13 +15,13 @@ const protocolmod = @import("protocol.zig");
 const alloc = std.heap.c_allocator;
 
 const Flags = packed struct(u32) {
-    reading: bool = false,
+    receive: enum(u2) { pending, reading, stopped } = .pending,
     phase: enum(u2) { active, reporting_error, close_pending, closing } = .active,
     conn_lost: bool = false,
     protocol_paused: bool = false,
     open: bool = false,
     connected: bool = false,
-    _: u25 = 0,
+    _: u24 = 0,
 
     fn isClosing(self: Flags) bool {
         return switch (self.phase) {
@@ -205,9 +205,16 @@ fn onRecv(
 }
 
 fn startReceiving(self: *Datagram) py.Error!void {
-    if (self.flags.reading or self.flags.isClosing() or self.flags.conn_lost) return;
+    if (self.flags.receive == .reading or self.flags.isClosing() or self.flags.conn_lost) return;
     try py.errUvIfNeg(uv.uv_udp_recv_start(self.udp(), onAlloc, onRecv));
-    self.flags.reading = true;
+    self.flags.receive = .reading;
+}
+
+fn stopReceiving(self: *Datagram) void {
+    if (self.flags.receive == .reading) {
+        _ = uv.uv_udp_recv_stop(self.udp());
+    }
+    self.flags.receive = .stopped;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,10 +306,7 @@ fn onClosed(handle: ?*uv.Handle) callconv(.c) void {
 fn shutdownAndClose(self: *Datagram) void {
     if (!self.flags.open) return;
     self.flags.open = false;
-    if (self.flags.reading) {
-        _ = uv.uv_udp_recv_stop(self.udp());
-        self.flags.reading = false;
-    }
+    stopReceiving(self);
     // As with streams, uv_close closes the descriptor before its callback.
     // Detach the Python socket while the number still names our endpoint.
     protocolmod.releaseSocketView(&self.socket_view, str_sock_detach);
@@ -315,10 +319,7 @@ pub fn closeFromLoop(handle: *uv.Handle) void {
     const self: *Datagram = @ptrCast(@alignCast(uv.getData(handle)));
     self.flags.phase = .closing;
     self.flags.open = false;
-    if (self.flags.reading) {
-        _ = uv.uv_udp_recv_stop(self.udp());
-        self.flags.reading = false;
-    }
+    stopReceiving(self);
     protocolmod.releaseSocketView(&self.socket_view, str_sock_detach);
     self.loopState().closeExternalHandle(handle, onClosed);
 }
@@ -427,10 +428,7 @@ fn close(self_obj: *py.Object) py.Error!*py.Object {
     if (self.flags.isClosing()) return py.noneRef();
     const deferred = self.flags.phase == .reporting_error and !self.flags.connected and self.broadcast == null;
     self.flags.phase = .closing;
-    if (self.flags.reading) {
-        _ = uv.uv_udp_recv_stop(self.udp());
-        self.flags.reading = false;
-    }
+    stopReceiving(self);
     // An unconnected sender can still report other destinations' failures in this turn.
     if (deferred) {
         const finish = py.attr(self_obj, "_finish_close") orelse {
@@ -512,10 +510,7 @@ fn adoptSocketView(self_obj: *py.Object, view: *py.Object) py.Error!*py.Object {
 fn pauseReading(self_obj: *py.Object) py.Error!*py.Object {
     const self = asDatagram(self_obj);
     if (self.flags.isClosing()) return py.errRuntime("Cannot pause_reading() after close()");
-    if (self.flags.reading) {
-        _ = uv.uv_udp_recv_stop(self.udp());
-        self.flags.reading = false;
-    }
+    stopReceiving(self);
     return py.noneRef();
 }
 
@@ -529,6 +524,7 @@ fn resumeReading(self_obj: *py.Object) py.Error!*py.Object {
 
 fn startReceivingMethod(self_obj: *py.Object) py.Error!*py.Object {
     const self = asDatagram(self_obj);
+    if (self.flags.receive != .pending) return py.noneRef();
     startReceiving(self) catch {
         const exc = c.PyErr_GetRaisedException();
         py.clear(&self.conn_lost_exc);

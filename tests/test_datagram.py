@@ -1162,8 +1162,8 @@ async def test_an_out_of_range_port_is_rejected(port: int) -> None:
         transport.close()
 
 
-@pytest.mark.parametrize("pause_on_setup", [False, True])
-async def test_pausing_reading_stops_delivery_until_resumed(pause_on_setup: bool) -> None:
+@pytest.mark.parametrize("pause_at", ["connection_made", "call_soon", "after_setup"])
+async def test_pausing_reading_stops_delivery_until_resumed(pause_at: str) -> None:
     """asyncio implements both; uvloop has neither, and inheriting the stubs
     from `asyncio.Transport` made them raise here."""
     loop = running_loop()
@@ -1171,8 +1171,10 @@ async def test_pausing_reading_stops_delivery_until_resumed(pause_on_setup: bool
     class Receiver(Collector):
         def connection_made(self, transport: asyncio.BaseTransport) -> None:
             super().connection_made(transport)
-            if pause_on_setup:
-                assert isinstance(transport, asyncio.ReadTransport)
+            assert isinstance(transport, asyncio.ReadTransport)
+            if pause_at == "connection_made":
+                transport.pause_reading()
+            elif pause_at == "call_soon":
                 loop.call_soon(transport.pause_reading)
 
     raw, protocol = await loop.create_datagram_endpoint(Receiver, local_addr=("127.0.0.1", 0))
@@ -1183,7 +1185,7 @@ async def test_pausing_reading_stops_delivery_until_resumed(pause_on_setup: bool
     control, control_protocol = await loop.create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0))
     control_address = control.get_extra_info("sockname")
     try:
-        if not pause_on_setup:
+        if pause_at == "after_setup":
             receiver.pause_reading()
         sender.sendto(b"while paused", address)
         # An endpoint that is not paused, sent to afterwards: once its datagram
