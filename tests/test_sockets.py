@@ -148,6 +148,20 @@ async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(
             await loop.sock_connect(sock, address)
 
 
+async def test_sock_connect_passes_encoded_hostnames_to_the_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+
+    async def resolve(host: bytes, port: int, **kwargs: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        assert host == b"xn--fa-hia.de"
+        return [(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        await loop.sock_connect(sock, (b"xn--fa-hia.de", 1234))
+        assert sock.getpeername() == ("127.0.0.1", 1234)
+
+
 async def test_sock_connect_resolves_a_hostname() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setblocking(False)

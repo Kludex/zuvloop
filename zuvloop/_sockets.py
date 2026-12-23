@@ -86,7 +86,10 @@ class SocketOperations(LoopBase):
             host, port = address[:2]
             if not isinstance(host, (str, bytes)) or not isinstance(port, (str, bytes, int)):
                 raise TypeError("an internet socket address must contain a host and port")
-            info = _ipaddr_info(host, port, sock.family, sock.type, sock.proto, *address[2:])
+            # The numeric shortcut decodes bytes with IDNA 2003, which can reject valid A-labels.
+            info = None
+            if isinstance(host, str):
+                info = _ipaddr_info(host, port, sock.family, sock.type, sock.proto, *address[2:])
             if info is None:
                 resolved = await self.getaddrinfo(host, port, family=sock.family, type=sock.type, proto=sock.proto)
                 target = resolved[0][4]
