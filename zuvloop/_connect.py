@@ -653,6 +653,15 @@ class ConnectionOperations(SendfileOperations):
             ):
                 raise ValueError("socket modifier keyword arguments can not be used when sock is specified")
             _check_socket(sock, socket.SOCK_DGRAM)
+            if sys.platform == "win32":
+                if sock.family == socket.AF_INET6:
+                    try:
+                        sock.getsockname()
+                    except OSError as exc:
+                        # Winsock reports WSAEINVAL on an unbound socket.
+                        if exc.winerror != errno.WSAEINVAL:
+                            raise
+                        sock.bind(("::", 0))
             sock.setblocking(False)
             broadcast_addr = None
         else:
@@ -668,11 +677,21 @@ class ConnectionOperations(SendfileOperations):
             # Until libuv adopts the descriptor, the socket is still ours.
             sock.close()
             raise
+
+        def start_receiving() -> None:
+            if waiter.done():
+                return
+            try:
+                transport._start_receiving()
+            except (OSError, MemoryError) as exc:
+                waiter.set_exception(exc)
+            else:
+                waiter.set_result(None)
+
         self.call_soon(protocol.connection_made, transport)
-        self.call_soon(_set_result_unless_done, waiter)
+        self.call_soon(start_receiving)
         try:
             await waiter
-            transport._start_receiving()
         except BaseException:
             transport.close()
             raise
@@ -1005,12 +1024,6 @@ def _set_reuse_port(sock: socket.socket) -> None:
     if not hasattr(socket, "SO_REUSEPORT"):
         raise ValueError("reuse_port not supported by socket module")
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-
-
-def _set_result_unless_done(future: asyncio.Future[None]) -> None:
-    """Resolves the setup waiter, unless cancellation got there first."""
-    if not future.done():
-        future.set_result(None)
 
 
 def _check_subprocess_text(
