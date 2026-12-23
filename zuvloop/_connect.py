@@ -26,6 +26,7 @@ from ._server import Server
 # What `getaddrinfo` hands back: family, kind, protocol, canonical name, address.
 type _AddrInfo = tuple[int, int, int, str, tuple[str, int] | tuple[str, int, int, int]]
 type _DatagramAddress = tuple[str, int] | str | bytes
+_ResolvedDatagramAddress = tuple[str, int] | tuple[str, int, int, int] | str | bytes
 _SSLArg = ssl_module.SSLContext | bool | None
 
 if sys.platform == "win32":
@@ -625,7 +626,7 @@ class ConnectionOperations(SendfileOperations):
             raise RuntimeError("TLS setup did not create an application transport")
         return app_transport
 
-    # -- unsupported -------------------------------------------------------
+    # -- datagrams ---------------------------------------------------------
 
     async def create_datagram_endpoint(  # type: ignore[override]  # typeshed omits reuse_port
         self,
@@ -679,47 +680,61 @@ class ConnectionOperations(SendfileOperations):
         reuse_port: bool | None,
         allow_broadcast: bool | None,
     ) -> tuple[socket.socket, bool]:
-        if local_addr is None and remote_addr is None:
-            if not family:
-                raise ValueError("unexpected address family")
-            resolved_local: Any = None
-            resolved_remote: Any = None
-        else:
-            resolved_local = await self._resolve_datagram(local_addr, family, proto, flags | socket.AI_PASSIVE)
-            resolved_remote = await self._resolve_datagram(remote_addr, family, proto, flags)
-            probe = resolved_local or resolved_remote
-            assert probe is not None
-            family, proto = probe[0], probe[2]
-
-        sock = socket.socket(family, socket.SOCK_DGRAM, proto)
+        if local_addr is None and remote_addr is None and not family:
+            raise ValueError("unexpected address family")
+        local = await self._resolve_datagram(local_addr, family, proto, flags | socket.AI_PASSIVE)
+        remote = await self._resolve_datagram(remote_addr, family, proto, flags)
+        first_error: OSError | None = None
         try:
-            if reuse_port:
-                _set_reuse_port(sock)
-            if allow_broadcast:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.setblocking(False)
-            if resolved_local is not None:
-                sock.bind(resolved_local[4])
-            if resolved_remote is not None:
-                await self.sock_connect(sock, resolved_remote[4])
-        except BaseException:
-            sock.close()
-            raise
-        return sock, resolved_remote is not None
+            for key in local or remote or [(family, proto)]:
+                if remote and key not in remote:
+                    continue
+                af, protocol = key
+                sock = None
+                try:
+                    sock = socket.socket(af, socket.SOCK_DGRAM, protocol)
+                    if reuse_port:
+                        _set_reuse_port(sock)
+                    if allow_broadcast:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    sock.setblocking(False)
+                    if local:
+                        sock.bind(local[key])
+                    if remote:
+                        await self.sock_connect(sock, remote[key])
+                    return sock, bool(remote)
+                except BaseException as exc:
+                    if sock is not None:
+                        sock.close()
+                    if not isinstance(exc, OSError):
+                        raise
+                    if first_error is None:
+                        first_error = exc
+            if first_error is not None:
+                raise first_error
+            raise ValueError("can not get address information")
+        finally:
+            # A failed attempt's traceback retains this frame even if a later attempt succeeds.
+            del first_error
 
-    async def _resolve_datagram(self, address: _DatagramAddress | None, family: int, proto: int, flags: int) -> Any:
+    async def _resolve_datagram(
+        self, address: _DatagramAddress | None, family: int, proto: int, flags: int
+    ) -> dict[tuple[int, int], _ResolvedDatagramAddress]:
         if address is None:
-            return None
+            return {}
         if family == _AF_UNIX:
-            return (family, socket.SOCK_DGRAM, proto, "", address)
-        if not isinstance(address, tuple) or len(address) < 2:
+            return {(family, proto): address}
+        if not isinstance(address, tuple) or len(address) != 2:
             raise TypeError("string or tuple of (host, port) expected")
-        infos = await self.getaddrinfo(
+        infos: Sequence[_AddrInfo] = await self.getaddrinfo(
             address[0], address[1], family=family, type=socket.SOCK_DGRAM, proto=proto, flags=flags
         )
         if not infos:
             raise OSError("getaddrinfo() returned empty list")
-        return infos[0]
+        resolved: dict[tuple[int, int], _ResolvedDatagramAddress] = {}
+        for af, _, protocol, _, addr in infos:
+            resolved.setdefault((af, protocol), addr)
+        return resolved
 
     def _attach_datagram(
         self, sock: socket.socket, protocol: asyncio.BaseProtocol, connected: bool
