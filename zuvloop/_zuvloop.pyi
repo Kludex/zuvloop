@@ -180,6 +180,7 @@ class Loop:
         connected: bool,
         protocol: asyncio.BaseProtocol,
         extra: dict[str, Any],
+        broadcast_addr: tuple[str, int] | tuple[str, int, int, int] | str | bytes | None,
     ) -> DatagramTransport: ...
     def _spawn_process(
         self,

@@ -642,27 +642,54 @@ class ConnectionOperations(SendfileOperations):
         sock: socket.socket | None = None,
     ) -> tuple[asyncio.DatagramTransport, Any]:
         if sock is not None:
-            if local_addr is not None or remote_addr is not None or family or proto or flags or reuse_port:
+            if (
+                local_addr is not None
+                or remote_addr is not None
+                or family
+                or proto
+                or flags
+                or reuse_port
+                or allow_broadcast
+            ):
                 raise ValueError("socket modifier keyword arguments can not be used when sock is specified")
             _check_socket(sock, socket.SOCK_DGRAM)
+            if sys.platform == "win32":
+                if sock.family == socket.AF_INET6:
+                    try:
+                        sock.getsockname()
+                    except OSError as exc:
+                        # Winsock reports WSAEINVAL on an unbound socket.
+                        if exc.winerror != errno.WSAEINVAL:
+                            raise
+                        sock.bind(("::", 0))
             sock.setblocking(False)
-            connected = _safe_addr(sock.getpeername) is not None
+            broadcast_addr = None
         else:
-            sock, connected = await self._bind_datagram(
+            sock, broadcast_addr = await self._bind_datagram(
                 local_addr, remote_addr, family, proto, flags, reuse_port, allow_broadcast
             )
 
         try:
             protocol = protocol_factory()
             waiter = self.create_future()
-            transport = self._attach_datagram(sock, protocol, connected)
+            transport = self._attach_datagram(sock, protocol, broadcast_addr)
         except BaseException:
             # Until libuv adopts the descriptor, the socket is still ours.
             sock.close()
             raise
+
+        def start_receiving() -> None:
+            if waiter.done():
+                return
+            try:
+                transport._start_receiving()
+            except (OSError, MemoryError) as exc:
+                waiter.set_exception(exc)
+            else:
+                waiter.set_result(None)
+
         self.call_soon(protocol.connection_made, transport)
-        self.call_soon(transport._start_receiving)
-        self.call_soon(_set_result_unless_done, waiter)
+        self.call_soon(start_receiving)
         try:
             await waiter
         except BaseException:
@@ -679,7 +706,7 @@ class ConnectionOperations(SendfileOperations):
         flags: int,
         reuse_port: bool | None,
         allow_broadcast: bool | None,
-    ) -> tuple[socket.socket, bool]:
+    ) -> tuple[socket.socket, _ResolvedDatagramAddress | None]:
         if local_addr is None and remote_addr is None and not family:
             raise ValueError("unexpected address family")
         local = await self._resolve_datagram(local_addr, family, proto, flags | socket.AI_PASSIVE)
@@ -700,9 +727,14 @@ class ConnectionOperations(SendfileOperations):
                     sock.setblocking(False)
                     if local:
                         sock.bind(local[key])
-                    if remote:
+                    # Connecting would filter out replies from individual broadcast recipients.
+                    if remote and not allow_broadcast:
                         await self.sock_connect(sock, remote[key])
-                    return sock, bool(remote)
+                    elif sys.platform == "win32":
+                        # Windows libuv tries an IPv4 wildcard when receiving on an unbound socket.
+                        if not local and af == socket.AF_INET6:
+                            sock.bind(("::", 0))
+                    return sock, remote.get(key) if allow_broadcast else None
                 except BaseException as exc:
                     if sock is not None:
                         sock.close()
@@ -737,7 +769,7 @@ class ConnectionOperations(SendfileOperations):
         return resolved
 
     def _attach_datagram(
-        self, sock: socket.socket, protocol: asyncio.BaseProtocol, connected: bool
+        self, sock: socket.socket, protocol: asyncio.BaseProtocol, broadcast_addr: _ResolvedDatagramAddress | None
     ) -> _zuvloop.DatagramTransport:
         extra: dict[str, Any] = {
             "sockname": _safe_addr(sock.getsockname),
@@ -751,7 +783,9 @@ class ConnectionOperations(SendfileOperations):
         # As on the stream path: the caller's own socket is what asyncio exposes,
         # and `create_datagram_endpoint(sock=...)` callers go on using it.
         extra["socket"] = trsock.TransportSocket(sock)
-        transport = self._make_datagram_transport(fd, sock.family, connected, protocol, extra)
+        transport = self._make_datagram_transport(
+            fd, sock.family, extra["peername"] is not None, protocol, extra, broadcast_addr
+        )
         try:
             transport._adopt_socket_view(sock)
         except BaseException:
@@ -990,12 +1024,6 @@ def _set_reuse_port(sock: socket.socket) -> None:
     if not hasattr(socket, "SO_REUSEPORT"):
         raise ValueError("reuse_port not supported by socket module")
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-
-
-def _set_result_unless_done(future: asyncio.Future[None]) -> None:
-    """Resolves the setup waiter, unless cancellation got there first."""
-    if not future.done():
-        future.set_result(None)
 
 
 def _check_subprocess_text(
