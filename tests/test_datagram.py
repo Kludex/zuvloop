@@ -385,6 +385,8 @@ async def test_socket_modifiers_are_rejected_alongside_a_socket() -> None:
     with sock:
         with pytest.raises(ValueError, match="can not be used when sock is specified"):
             await running_loop().create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0), sock=sock)
+        with pytest.raises(ValueError, match="can not be used when sock is specified"):
+            await running_loop().create_datagram_endpoint(Collector, allow_broadcast=True, sock=sock)
 
 
 async def test_a_stream_socket_is_rejected() -> None:
@@ -465,6 +467,57 @@ async def test_datagram_rejects_incompatible_families(monkeypatch: pytest.Monkey
     monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
     with pytest.raises(ValueError, match="address information"):
         await loop.create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0), remote_addr=("::1", 9))
+
+
+async def test_broadcast_uses_default_destination_but_accepts_other_senders() -> None:
+    loop = running_loop()
+    with socket.socket(type=socket.SOCK_DGRAM) as receiver, socket.socket(type=socket.SOCK_DGRAM) as responder:
+        receiver.bind(("127.0.0.1", 0))
+        receiver.setblocking(False)
+        responder.bind(("127.0.0.1", 0))
+        address = receiver.getsockname()
+        client, protocol = await loop.create_datagram_endpoint(
+            Collector, local_addr=("127.0.0.1", 0), remote_addr=address, allow_broadcast=True
+        )
+        try:
+            assert client.get_extra_info("peername") is None
+            client.sendto(b"discover")
+            data, sender = await asyncio.wait_for(loop.sock_recvfrom(receiver, 64), 2)
+            assert data == b"discover"
+            responder.sendto(b"offer", sender)
+            assert protocol.done is not None
+            assert await asyncio.wait_for(protocol.done, 2) == b"offer"
+            client.sendto(b"again", address)
+            assert await asyncio.wait_for(loop.sock_recv(receiver, 64), 2) == b"again"
+            with pytest.raises(ValueError):
+                client.sendto(b"wrong", responder.getsockname())
+        finally:
+            client.close()
+
+
+async def test_ipv6_broadcast_endpoint_can_send_after_creation_without_local_address() -> None:
+    loop = running_loop()
+    try:
+        server, _ = await loop.create_datagram_endpoint(Echo, local_addr=("::1", 0))
+    except OSError:  # pragma: no cover - host without IPv6 loopback
+        pytest.skip("no IPv6 loopback")
+    try:
+        host, port = server.get_extra_info("sockname")[:2]
+        client, protocol = await loop.create_datagram_endpoint(
+            Collector, remote_addr=(host, port), allow_broadcast=True
+        )
+        try:
+            assert not client.is_closing()
+            assert client.get_extra_info("peername") is None
+            client.sendto(b"discover")
+            assert protocol.done is not None
+            assert await asyncio.wait_for(protocol.done, 2) == b"re:discover"
+            with pytest.raises(ValueError):
+                client.sendto(b"wrong scope", (host, port, 0, 7))
+        finally:
+            client.close()
+    finally:
+        server.close()
 
 
 async def test_broadcast_is_applied() -> None:
@@ -651,8 +704,7 @@ def test_an_exit_stops_delivery_on_every_datagram_endpoint(loop: EventLoop) -> N
 
 
 def test_an_exit_from_connection_made_leaves_a_queued_datagram_for_the_next_run(loop: EventLoop) -> None:
-    """Receiving starts later in the same turn, after the exit was captured, and
-    must not hand over what the socket already holds."""
+    """A stopped loop must leave a queued packet for the next run."""
     receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     receiver.bind(("127.0.0.1", 0))
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -886,6 +938,7 @@ async def test_a_transport_that_fails_to_adopt_its_socket_view_is_aborted(
         _connected: bool,
         _protocol: asyncio.BaseProtocol,
         _extra: Mapping[str, object],
+        _broadcast_addr: None,
     ) -> RefusingTransport:
         nonlocal refusing
         refusing = RefusingTransport(fd)

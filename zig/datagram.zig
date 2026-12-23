@@ -43,6 +43,11 @@ var str_addr: ?*py.Object = null;
 
 pub var datagram_type: ?*c.PyTypeObject = null;
 
+const Destination = struct {
+    address: addr.Storage,
+    len: c_int,
+};
+
 pub const Datagram = extern struct {
     ob_base: c.PyObject,
     /// `asyncio.BaseTransport` declares `__slots__ = ('_extra',)`; that word is
@@ -54,6 +59,7 @@ pub const Datagram = extern struct {
     extra: ?*py.Object,
     conn_lost_exc: ?*py.Object,
     socket_view: ?*py.Object,
+    broadcast: ?*Destination,
     context: ?*py.Object,
     cb_connection_lost: ?*py.Object,
     cb_datagram_received: ?*py.Object,
@@ -358,8 +364,16 @@ fn sendto(self_obj: *py.Object, args: []const ?*py.Object, nargs: usize, kwnames
                 return py.errValue("Transport is connected; sendto() takes no address but the peer's");
             }
         } else {
+            if (self.broadcast) |default| {
+                if (!addr.same(dest.constPtr(), dest_len, default.address.constPtr(), default.len)) {
+                    return py.errValue("sendto() address must match the default destination");
+                }
+            }
             dest_ptr = dest.ptr();
         }
+    } else if (self.broadcast) |default| {
+        dest_ptr = default.address.constPtr();
+        dest_len = default.len;
     } else if (!self.flags.connected) {
         return py.errValue("sendto() requires an address on an unconnected transport");
     }
@@ -411,7 +425,7 @@ fn abort(self_obj: *py.Object) py.Error!*py.Object {
 fn close(self_obj: *py.Object) py.Error!*py.Object {
     const self = asDatagram(self_obj);
     if (self.flags.isClosing()) return py.noneRef();
-    const deferred = self.flags.phase == .reporting_error and !self.flags.connected;
+    const deferred = self.flags.phase == .reporting_error and !self.flags.connected and self.broadcast == null;
     self.flags.phase = .closing;
     if (self.flags.reading) {
         _ = uv.uv_udp_recv_stop(self.udp());
@@ -521,7 +535,8 @@ fn startReceivingMethod(self_obj: *py.Object) py.Error!*py.Object {
         self.conn_lost_exc = exc;
         self.flags.phase = .closing;
         shutdownAndClose(self);
-        return py.noneRef();
+        c.PyErr_SetRaisedException(py.newref(exc));
+        return py.Error.Python;
     };
     return py.noneRef();
 }
@@ -529,9 +544,9 @@ fn startReceivingMethod(self_obj: *py.Object) py.Error!*py.Object {
 // ---------------------------------------------------------------------------
 // construction
 
-/// `loop._make_datagram_transport(fd, family, connected, protocol, extra)`
+/// `loop._make_datagram_transport(fd, family, connected, protocol, extra, broadcast_addr)`
 pub fn makeDatagram(self_obj: *py.Object, args: []const ?*py.Object) py.Error!*py.Object {
-    try py.expectArgs(args, 5, "_make_datagram_transport");
+    try py.expectArgs(args, 6, "_make_datagram_transport");
     const loop = loopmod.asLoop(self_obj);
     const st = loop.state();
     try loopmod.checkClosed(st);
@@ -549,6 +564,11 @@ pub fn makeDatagram(self_obj: *py.Object, args: []const ?*py.Object) py.Error!*p
     self.low_water = protocolmod.default_high_water / 4;
     self.family = family;
     if (connected) self.flags.connected = true;
+    if (!py.isNone(args[5].?)) {
+        const dest = alloc.create(Destination) catch return py.errNoMemory();
+        self.broadcast = dest;
+        dest.len = try addr.fromPython(family, args[5].?, &dest.address);
+    }
     self.context = c.PyContext_CopyCurrent();
     if (self.context == null) return py.Error.Python;
 
@@ -596,6 +616,7 @@ fn dealloc(obj: ?*py.Object) callconv(.c) void {
     c.PyObject_GC_UnTrack(obj);
     c.PyObject_ClearWeakRefs(obj);
     c.PyObject_ClearManagedDict(obj);
+    if (self.broadcast) |dest| alloc.destroy(dest);
     py.clear(&self.base_extra);
     py.clear(&self.loop);
     py.clear(&self.protocol);
