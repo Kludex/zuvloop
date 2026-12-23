@@ -89,8 +89,14 @@ class SocketOperations(LoopBase):
             info = _ipaddr_info(host, port, sock.family, sock.type, sock.proto, *address[2:])
             if info is None:
                 resolved = await self.getaddrinfo(host, port, family=sock.family, type=sock.type, proto=sock.proto)
-                info = resolved[0]
-            address = info[4]
+                target = resolved[0][4]
+                if len(target) == 4 and len(address) > 2:
+                    scope = address[3] if len(address) == 4 else target[3]
+                    address = (target[0], target[1], address[2], scope)
+                else:
+                    address = target
+            else:
+                address = info[4]
         try:
             sock.connect(address)
             return

@@ -55,26 +55,26 @@ pub fn call(loop: *py.Object, owner: *py.Object, callback: ?*py.Object, arg: ?*p
     if (result) |r| py.decref(r) else reportError(loop, owner, "Error in protocol callback");
 }
 
-/// Queues `callback(arg)` on the loop rather than reentering protocol code
-/// from inside a libuv callback.
-pub fn scheduleCall(loop: *py.Object, context: ?*py.Object, callback: ?*py.Object, arg: ?*py.Object) void {
-    const cb = callback orelse return;
+/// Returns whether the callback was queued. Allocation failures stop the loop.
+pub fn scheduleCall(loop: *py.Object, context: ?*py.Object, callback: ?*py.Object, arg: ?*py.Object) bool {
+    const cb = callback orelse return false;
     const self = loopmod.asLoop(loop);
     const st = self.state();
-    if (st.closed) return;
+    if (st.closed) return false;
     var argv: [1]?*py.Object = .{arg};
     const n: usize = if (arg == null) 0 else 1;
     const h = handlemod.create(handlemod.handle_type.?, loop, cb, argv[0..n], context) catch {
         loopmod.captureFatal(self);
-        return;
+        return false;
     };
     st.ready.push(@ptrCast(h)) catch {
         py.decref(h);
         py.errNoMemory() catch {};
         loopmod.captureFatal(self);
-        return;
+        return false;
     };
     loopmod.startIdle(st);
+    return true;
 }
 
 /// Disarms the Python object mirroring a descriptor libuv owns, by calling

@@ -116,22 +116,36 @@ async def test_sock_accept_and_connect() -> None:
         listener.close()
 
 
-async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "address",
+    [("fe80::1", 1234, 42, 7), ("fe80::1", "service", 42, 7), ("fe80::1%zone", 1234, 42)],
+)
+async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(
+    monkeypatch: pytest.MonkeyPatch, address: tuple[str, int | str, int, int] | tuple[str, int, int]
+) -> None:
     try:
         sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     except OSError:  # pragma: no cover - host without IPv6 sockets
         pytest.skip("IPv6 unavailable")
-    destination = ("fe80::1", 1234, 42, 7)
+    loop = running_loop()
 
-    def connect(_sock: socket.socket, address: tuple[str, int, int, int]) -> Never:
-        assert address == destination
+    async def resolve(
+        host: str, port: int | str, **kwargs: int
+    ) -> list[tuple[int, int, int, str, tuple[str, int, int, int]]]:
+        assert port == "service" or host == "fe80::1%zone"
+        scope = 7 if host == "fe80::1%zone" else 0
+        return [(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("fe80::1", 1234, 0, scope))]
+
+    def connect(_sock: socket.socket, target: tuple[str, int, int, int]) -> Never:
+        assert target == ("fe80::1", 1234, 42, 7)
         raise ConnectionRefusedError
 
     with sock:
         sock.setblocking(False)
+        monkeypatch.setattr(loop, "getaddrinfo", resolve)
         monkeypatch.setattr(socket.socket, "connect", connect)
         with pytest.raises(ConnectionRefusedError):
-            await running_loop().sock_connect(sock, destination)
+            await loop.sock_connect(sock, address)
 
 
 async def test_sock_connect_resolves_a_hostname() -> None:

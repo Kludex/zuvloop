@@ -282,7 +282,7 @@ fn onClosed(handle: ?*uv.Handle) callconv(.c) void {
     defer st.pythonExit();
 
     self.flags.conn_lost = true;
-    protocolmod.scheduleCall(self.loop.?, self.context, self.cb_connection_lost, self.conn_lost_exc orelse py.none());
+    _ = protocolmod.scheduleCall(self.loop.?, self.context, self.cb_connection_lost, self.conn_lost_exc orelse py.none());
     py.decref(self);
 }
 
@@ -421,13 +421,14 @@ fn close(self_obj: *py.Object) py.Error!*py.Object {
     // An unconnected sender can still report other destinations' failures in this turn.
     if (self.flags.reporting_send_error and !self.flags.connected and self.broadcast_addr == null) {
         const finish = py.attr(self_obj, "close") orelse {
-            shutdownAndClose(self);
+            if (self.write_buffer_size == 0) shutdownAndClose(self);
             return py.Error.Python;
         };
         defer py.decref(finish);
-        self.flags.close_pending = true;
-        protocolmod.scheduleCall(self.loop.?, self.context, finish, null);
-        return py.noneRef();
+        if (protocolmod.scheduleCall(self.loop.?, self.context, finish, null)) {
+            self.flags.close_pending = true;
+            return py.noneRef();
+        }
     }
     self.flags.close_pending = false;
     if (self.write_buffer_size == 0) shutdownAndClose(self);
