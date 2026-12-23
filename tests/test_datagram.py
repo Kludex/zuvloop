@@ -646,6 +646,27 @@ def test_an_exit_from_error_received_reaches_the_caller(loop: EventLoop) -> None
         transport.close()
 
 
+@pytest.mark.skipif(not socket.has_ipv6, reason="IPv6 unavailable")
+async def test_datagram_preserves_resolved_ipv6_flowinfo_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+
+    async def resolve(
+        host: str, port: int, **kwargs: int
+    ) -> list[tuple[int, int, int, str, tuple[str, int, int, int]]]:
+        assert host == "scoped.test"
+        return [(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("fe80::1", port, 42, 7))]
+
+    def connect(sock: socket.socket, address: tuple[str, int, int, int]) -> NoReturn:
+        assert sock.family == socket.AF_INET6
+        assert address == ("fe80::1", 1234, 42, 7)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    with pytest.raises(ConnectionRefusedError):
+        await loop.create_datagram_endpoint(Collector, remote_addr=("scoped.test", 1234))
+
+
 async def test_ipv6_endpoints_round_trip() -> None:
     loop = running_loop()
     try:

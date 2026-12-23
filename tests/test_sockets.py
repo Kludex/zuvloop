@@ -116,6 +116,64 @@ async def test_sock_accept_and_connect() -> None:
         listener.close()
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        ("fe80::1", 1234, 42, 7),
+        ("fe80::1", "service", 42, 7),
+        ("fe80::1%zone", 1234, 42),
+        ("fe80::1%zone", 1234, 42, 0),
+    ],
+)
+async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(
+    monkeypatch: pytest.MonkeyPatch, address: tuple[str, int | str, int, int] | tuple[str, int, int]
+) -> None:
+    try:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    except OSError:  # pragma: no cover - host without IPv6 sockets
+        pytest.skip("IPv6 unavailable")
+    loop = running_loop()
+
+    async def resolve(
+        host: str, port: int | str, **kwargs: int
+    ) -> list[tuple[int, int, int, str, tuple[str, int, int, int]]]:
+        assert port == "service" or host == "fe80::1%zone"
+        scope = 7 if host == "fe80::1%zone" else 0
+        return [(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("fe80::1", 1234, 0, scope))]
+
+    def connect(_sock: socket.socket, target: tuple[str, int, int, int]) -> Never:
+        assert target == ("fe80::1", 1234, 42, 7)
+        raise ConnectionRefusedError
+
+    with sock:
+        sock.setblocking(False)
+        monkeypatch.setattr(loop, "getaddrinfo", resolve)
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        with pytest.raises(ConnectionRefusedError):
+            await loop.sock_connect(sock, address)
+
+
+async def test_sock_connect_passes_encoded_hostnames_to_the_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+
+    async def resolve(host: bytes, port: int, **kwargs: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        assert host == b"xn--fa-hia.de"
+        return [(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        await loop.sock_connect(sock, (b"xn--fa-hia.de", 1234))
+        assert sock.getpeername() == ("127.0.0.1", 1234)
+
+
+async def test_sock_connect_resolves_a_hostname() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        await running_loop().sock_connect(sock, ("localhost", 1234))
+        assert sock.getpeername() == ("127.0.0.1", 1234)
+
+
 async def test_sock_connect_reports_refusal(closed_port: int) -> None:
     loop = running_loop()
     sock = socket.socket()

@@ -2117,12 +2117,8 @@ async def test_happy_eyeballs_beats_a_black_holed_address() -> None:
     async def getaddrinfo(
         host: str | bytes | None, port: str | bytes | int | None, **kwargs: int
     ) -> Sequence[AddrInfo]:
-        # Only the made-up name is answered from the list. `sock_connect`
-        # resolves the address it is handed, and answering that from the list
-        # too would send every attempt to the same place.
-        if host == "split":
-            return resolved
-        return await original_getaddrinfo(host, port, **kwargs)
+        assert host == "split"
+        return resolved
 
     async def sock_connect(sock: socket.socket, address: _SocketAddress) -> None:
         if address == black_hole:
@@ -2167,14 +2163,11 @@ async def test_differing_failures_are_reported_together() -> None:
     async def getaddrinfo(
         host: str | bytes | None, port: str | bytes | int | None, **kwargs: int
     ) -> Sequence[AddrInfo]:
-        if host == "two-ways-to-fail":
-            # Both refuse at once, and the address is in the message, so the two
-            # complaints differ - which is the case that cannot be folded.
-            return [
-                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1)),
-                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 1, 0, 0)),
-            ]
-        return await original(host, port, **kwargs)
+        assert host == "two-ways-to-fail"
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 1, 0, 0)),
+        ]
 
     loop.getaddrinfo = getaddrinfo  # type: ignore[method-assign]
     try:
@@ -2194,10 +2187,9 @@ async def test_identical_failures_are_reported_once() -> None:
     async def getaddrinfo(
         host: str | bytes | None, port: str | bytes | int | None, **kwargs: int
     ) -> Sequence[AddrInfo]:
-        if host == "twice-the-same":
-            info = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1))
-            return [info, info]
-        return await original_getaddrinfo(host, port, **kwargs)
+        assert host == "twice-the-same"
+        info = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1))
+        return [info, info]
 
     async def sock_connect(sock: socket.socket, address: _SocketAddress) -> None:
         nonlocal attempts
