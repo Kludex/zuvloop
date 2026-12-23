@@ -411,6 +411,62 @@ async def test_an_unbound_endpoint_can_be_created_from_a_family() -> None:
         server.close()
 
 
+async def resolve_datagram(
+    host: str, port: int, **kwargs: int
+) -> list[tuple[int, int, int, str, tuple[str, int] | tuple[str, int, int, int]]]:
+    ipv4 = (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))
+    if host == "127.0.0.1":
+        return [ipv4]
+    ipv6_host = "2001:db8::1" if port == 0 else "::1"
+    ipv6 = (socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", (ipv6_host, port, 0, 0))
+    if host == "::1":
+        return [ipv6]
+    other_ipv4 = (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("192.0.2.1", port))
+    return [ipv6, ipv4, other_ipv4]
+
+
+@pytest.mark.parametrize("local_host", ["127.0.0.1", "dual.test"])
+async def test_datagram_tries_compatible_address_families(local_host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    server, _echo, address = await start_echo()
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    try:
+        client, protocol = await loop.create_datagram_endpoint(
+            Collector, local_addr=(local_host, 0), remote_addr=("dual.test", address[1])
+        )
+        try:
+            assert client.get_extra_info("peername") == address
+            client.sendto(b"hello")
+            assert protocol.done is not None
+            assert await asyncio.wait_for(protocol.done, 2) == b"re:hello"
+        finally:
+            client.close()
+    finally:
+        server.close()
+
+
+async def test_datagram_reports_first_socket_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    attempts: list[int] = []
+
+    def fail(family: int, kind: int, proto: int) -> socket.socket:
+        attempts.append(family)
+        raise OSError(f"attempt {len(attempts)}")
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    monkeypatch.setattr(socket, "socket", fail)
+    with pytest.raises(OSError, match="attempt 1"):
+        await loop.create_datagram_endpoint(Collector, remote_addr=("dual.test", 9))
+    assert attempts == [socket.AF_INET6, socket.AF_INET]
+
+
+async def test_datagram_rejects_incompatible_families(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    with pytest.raises(ValueError, match="address information"):
+        await loop.create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0), remote_addr=("::1", 9))
+
+
 async def test_broadcast_is_applied() -> None:
     transport, _protocol = await running_loop().create_datagram_endpoint(
         Collector, local_addr=("127.0.0.1", 0), allow_broadcast=True
@@ -469,6 +525,8 @@ async def test_port_reuse_is_not_enabled_during_adoption() -> None:
 async def test_an_address_must_be_a_host_port_pair() -> None:
     with pytest.raises(TypeError, match="host, port"):
         await running_loop().create_datagram_endpoint(Collector, local_addr="not-a-pair")
+    with pytest.raises(TypeError, match="host, port"):
+        await running_loop().create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0, 1))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("abort", [False, True])
