@@ -118,7 +118,12 @@ async def test_sock_accept_and_connect() -> None:
 
 @pytest.mark.parametrize(
     "address",
-    [("fe80::1", 1234, 42, 7), ("fe80::1", "service", 42, 7), ("fe80::1%zone", 1234, 42)],
+    [
+        ("fe80::1", 1234, 42, 7),
+        ("fe80::1", "service", 42, 7),
+        ("fe80::1%zone", 1234, 42),
+        ("fe80::1%zone", 1234, 42, 0),
+    ],
 )
 async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(
     monkeypatch: pytest.MonkeyPatch, address: tuple[str, int | str, int, int] | tuple[str, int, int]
