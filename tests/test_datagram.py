@@ -419,9 +419,26 @@ async def resolve_datagram(
     ipv4 = (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))
     if host == "127.0.0.1":
         return [ipv4]
+    if host == "scoped.test":
+        return [(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("fe80::1", port, 42, 7))]
     ipv6_host = "2001:db8::1" if port == 0 else "::1"
     ipv6 = (socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", (ipv6_host, port, 0, 0))
     return [ipv6] if host == "::1" else [ipv6, ipv4]
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="IPv6 unavailable")
+async def test_datagram_preserves_resolved_ipv6_flowinfo_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+
+    def connect(sock: socket.socket, address: tuple[str, int, int, int]) -> NoReturn:
+        assert sock.family == socket.AF_INET6
+        assert address == ("fe80::1", 1234, 42, 7)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    with pytest.raises(ConnectionRefusedError):
+        await loop.create_datagram_endpoint(Collector, remote_addr=("scoped.test", 1234))
 
 
 @pytest.mark.parametrize("local_host", ["127.0.0.1", "dual.test"])
