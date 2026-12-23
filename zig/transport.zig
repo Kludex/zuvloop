@@ -816,7 +816,7 @@ fn onClosed(handle: ?*uv.Handle) callconv(.c) void {
     defer st.pythonExit();
 
     self.flags.conn_lost = true;
-    protocolmod.scheduleCall(self.loop.?, self.context, self.cb_connection_lost, self.conn_lost_exc orelse py.none());
+    _ = protocolmod.scheduleCall(self.loop.?, self.context, self.cb_connection_lost, self.conn_lost_exc orelse py.none());
     if (self.server) |server| {
         const res = c.PyObject_CallMethodOneArg(server, str_detach, @ptrCast(self));
         if (res) |r| py.decref(r) else py.writeUnraisable(@ptrCast(self));

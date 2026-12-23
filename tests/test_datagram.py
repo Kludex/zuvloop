@@ -471,6 +471,30 @@ async def test_an_address_must_be_a_host_port_pair() -> None:
         await running_loop().create_datagram_endpoint(Collector, local_addr="not-a-pair")
 
 
+@pytest.mark.parametrize("abort", [False, True])
+async def test_close_from_error_received_is_idempotent(abort: bool) -> None:
+    class CloseOnError(Collector):
+        def error_received(self, exc: BaseException) -> None:
+            super().error_received(exc)
+            assert self.transport is not None
+            self.transport.close()
+
+    transport, protocol = await running_loop().create_datagram_endpoint(CloseOnError, local_addr=("127.0.0.1", 0))
+    try:
+        address = transport.get_extra_info("sockname")
+        transport.sendto(bytes(70_000), address)
+        assert transport.is_closing()
+        transport.close()
+        if abort:
+            transport.abort()
+        transport.sendto(bytes(70_000), address)
+        assert protocol.lost is not None
+        await asyncio.wait_for(protocol.lost, 2)
+        assert len(protocol.errors) == (1 if abort else 2)
+    finally:
+        transport.close()
+
+
 async def test_a_send_failure_reaches_error_received() -> None:
     loop = running_loop()
     transport, protocol = await loop.create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0))
