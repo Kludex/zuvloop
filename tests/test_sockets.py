@@ -116,6 +116,31 @@ async def test_sock_accept_and_connect() -> None:
         listener.close()
 
 
+async def test_sock_connect_preserves_ipv6_flowinfo_and_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    except OSError:  # pragma: no cover - host without IPv6 sockets
+        pytest.skip("IPv6 unavailable")
+    destination = ("fe80::1", 1234, 42, 7)
+
+    def connect(_sock: socket.socket, address: tuple[str, int, int, int]) -> Never:
+        assert address == destination
+        raise ConnectionRefusedError
+
+    with sock:
+        sock.setblocking(False)
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        with pytest.raises(ConnectionRefusedError):
+            await running_loop().sock_connect(sock, destination)
+
+
+async def test_sock_connect_resolves_a_hostname() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        await running_loop().sock_connect(sock, ("localhost", 1234))
+        assert sock.getpeername() == ("127.0.0.1", 1234)
+
+
 async def test_sock_connect_reports_refusal(closed_port: int) -> None:
     loop = running_loop()
     sock = socket.socket()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import sys
+from asyncio.base_events import _ipaddr_info  # type: ignore[attr-defined]  # private CPython helper
 from collections.abc import Buffer, Callable
 
 from ._base import LoopBase
@@ -85,8 +86,11 @@ class SocketOperations(LoopBase):
             host, port = address[:2]
             if not isinstance(host, (str, bytes)) or not isinstance(port, (str, bytes, int)):
                 raise TypeError("an internet socket address must contain a host and port")
-            resolved = await self.getaddrinfo(host, port, family=sock.family, type=sock.type, proto=sock.proto)
-            address = resolved[0][4]
+            info = _ipaddr_info(host, port, sock.family, sock.type, sock.proto, *address[2:])
+            if info is None:
+                resolved = await self.getaddrinfo(host, port, family=sock.family, type=sock.type, proto=sock.proto)
+                info = resolved[0]
+            address = info[4]
         try:
             sock.connect(address)
             return

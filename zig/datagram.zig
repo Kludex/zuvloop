@@ -21,7 +21,9 @@ const Flags = packed struct(u32) {
     protocol_paused: bool = false,
     open: bool = false,
     connected: bool = false,
-    _: u26 = 0,
+    reporting_send_error: bool = false,
+    close_pending: bool = false,
+    _: u24 = 0,
 };
 
 const recv_size: usize = 64 * 1024;
@@ -47,6 +49,7 @@ pub const Datagram = extern struct {
     extra: ?*py.Object,
     conn_lost_exc: ?*py.Object,
     socket_view: ?*py.Object,
+    broadcast_addr: ?*py.Object,
     context: ?*py.Object,
     cb_connection_lost: ?*py.Object,
     cb_datagram_received: ?*py.Object,
@@ -334,7 +337,15 @@ fn sendto(self_obj: *py.Object, args: []const ?*py.Object, nargs: usize, kwnames
     }
     const self = asDatagram(self_obj);
 
-    const target = if (address) |a| (if (py.isNone(a)) null else address) else null;
+    var target = if (address) |a| (if (py.isNone(a)) null else address) else null;
+    if (self.broadcast_addr) |default| {
+        if (target) |given| {
+            const equal = c.PyObject_RichCompareBool(given, default, c.Py_EQ);
+            if (equal < 0) return py.Error.Python;
+            if (equal == 0) return py.errValue("sendto() address must match the default destination");
+        }
+        target = default;
+    }
     var dest: addr.Storage = .{};
     var dest_ptr: ?*const std.posix.sockaddr = null;
     var dest_len: c_int = 0;
@@ -367,7 +378,7 @@ fn sendto(self_obj: *py.Object, args: []const ?*py.Object, nargs: usize, kwnames
 
     // A closing endpoint drops the datagram, as asyncio does - but the argument
     // errors above still raise there, which is why they all come first.
-    if (self.flags.conn_lost or self.flags.closing) return py.noneRef();
+    if (!self.flags.open or (self.flags.closing and !self.flags.close_pending)) return py.noneRef();
 
     const buf = uv.Buf{ .base = @ptrCast(view.buf), .len = @intCast(view.len) };
 
@@ -379,6 +390,9 @@ fn sendto(self_obj: *py.Object, args: []const ?*py.Object, nargs: usize, kwnames
             // raising, and the endpoint stays usable.
             if (protocolmod.takeUvError(sent)) |exc| {
                 defer py.decref(exc);
+                const reporting = self.flags.reporting_send_error;
+                self.flags.reporting_send_error = true;
+                defer self.flags.reporting_send_error = reporting;
                 protocolmod.call(self.loop.?, @ptrCast(self), self.cb_error_received, exc);
             }
             return py.noneRef();
@@ -398,12 +412,24 @@ fn abort(self_obj: *py.Object) py.Error!*py.Object {
 
 fn close(self_obj: *py.Object) py.Error!*py.Object {
     const self = asDatagram(self_obj);
-    if (self.flags.closing) return py.noneRef();
+    if (self.flags.closing and (!self.flags.close_pending or self.flags.reporting_send_error)) return py.noneRef();
     self.flags.closing = true;
     if (self.flags.reading) {
         _ = uv.uv_udp_recv_stop(self.udp());
         self.flags.reading = false;
     }
+    // An unconnected sender can still report other destinations' failures in this turn.
+    if (self.flags.reporting_send_error and !self.flags.connected and self.broadcast_addr == null) {
+        const finish = py.attr(self_obj, "close") orelse {
+            shutdownAndClose(self);
+            return py.Error.Python;
+        };
+        defer py.decref(finish);
+        self.flags.close_pending = true;
+        protocolmod.scheduleCall(self.loop.?, self.context, finish, null);
+        return py.noneRef();
+    }
+    self.flags.close_pending = false;
     if (self.write_buffer_size == 0) shutdownAndClose(self);
     return py.noneRef();
 }
@@ -496,9 +522,9 @@ fn startReceivingMethod(self_obj: *py.Object) py.Error!*py.Object {
 // ---------------------------------------------------------------------------
 // construction
 
-/// `loop._make_datagram_transport(fd, family, connected, protocol, extra)`
+/// `loop._make_datagram_transport(fd, family, connected, protocol, extra, broadcast_addr)`
 pub fn makeDatagram(self_obj: *py.Object, args: []const ?*py.Object) py.Error!*py.Object {
-    try py.expectArgs(args, 5, "_make_datagram_transport");
+    try py.expectArgs(args, 6, "_make_datagram_transport");
     const loop = loopmod.asLoop(self_obj);
     const st = loop.state();
     try loopmod.checkClosed(st);
@@ -516,6 +542,7 @@ pub fn makeDatagram(self_obj: *py.Object, args: []const ?*py.Object) py.Error!*p
     self.low_water = protocolmod.default_high_water / 4;
     self.family = family;
     if (connected) self.flags.connected = true;
+    if (!py.isNone(args[5].?)) self.broadcast_addr = py.newref(args[5]);
     self.context = c.PyContext_CopyCurrent();
     if (self.context == null) return py.Error.Python;
 
@@ -569,6 +596,7 @@ fn dealloc(obj: ?*py.Object) callconv(.c) void {
     py.clear(&self.extra);
     py.clear(&self.conn_lost_exc);
     py.clear(&self.socket_view);
+    py.clear(&self.broadcast_addr);
     py.clear(&self.context);
     py.clear(&self.cb_connection_lost);
     py.clear(&self.cb_datagram_received);
@@ -588,6 +616,7 @@ fn traverse(obj: ?*py.Object, visitproc: c.visitproc, arg: ?*anyopaque) callconv
         self.extra,
         self.conn_lost_exc,
         self.socket_view,
+        self.broadcast_addr,
         self.context,
         self.cb_connection_lost,
         self.cb_datagram_received,
@@ -611,6 +640,7 @@ fn clear_(obj: ?*py.Object) callconv(.c) c_int {
     py.clear(&self.protocol);
     py.clear(&self.extra);
     py.clear(&self.conn_lost_exc);
+    py.clear(&self.broadcast_addr);
     py.clear(&self.cb_connection_lost);
     py.clear(&self.cb_datagram_received);
     py.clear(&self.cb_error_received);

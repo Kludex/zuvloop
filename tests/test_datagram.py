@@ -385,6 +385,8 @@ async def test_socket_modifiers_are_rejected_alongside_a_socket() -> None:
     with sock:
         with pytest.raises(ValueError, match="can not be used when sock is specified"):
             await running_loop().create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0), sock=sock)
+        with pytest.raises(ValueError, match="can not be used when sock is specified"):
+            await running_loop().create_datagram_endpoint(Collector, allow_broadcast=True, sock=sock)
 
 
 async def test_a_stream_socket_is_rejected() -> None:
@@ -409,6 +411,85 @@ async def test_an_unbound_endpoint_can_be_created_from_a_family() -> None:
     finally:
         client.close()
         server.close()
+
+
+async def resolve_datagram(
+    host: str, port: int, **kwargs: int
+) -> list[tuple[int, int, int, str, tuple[str, int] | tuple[str, int, int, int]]]:
+    ipv4 = (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))
+    if host == "127.0.0.1":
+        return [ipv4]
+    ipv6_host = "2001:db8::1" if port == 0 else "::1"
+    ipv6 = (socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", (ipv6_host, port, 0, 0))
+    return [ipv6] if host == "::1" else [ipv6, ipv4]
+
+
+@pytest.mark.parametrize("local_host", ["127.0.0.1", "dual.test"])
+async def test_datagram_tries_compatible_address_families(local_host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    server, _echo, address = await start_echo()
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    try:
+        client, protocol = await loop.create_datagram_endpoint(
+            Collector, local_addr=(local_host, 0), remote_addr=("dual.test", address[1])
+        )
+        try:
+            assert client.get_extra_info("peername") == address
+            client.sendto(b"hello")
+            assert protocol.done is not None
+            assert await asyncio.wait_for(protocol.done, 2) == b"re:hello"
+        finally:
+            client.close()
+    finally:
+        server.close()
+
+
+async def test_datagram_reports_first_socket_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    attempts: list[int] = []
+
+    def fail(family: int, kind: int, proto: int) -> socket.socket:
+        attempts.append(family)
+        raise OSError(f"attempt {len(attempts)}")
+
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    monkeypatch.setattr(socket, "socket", fail)
+    with pytest.raises(OSError, match="attempt 1"):
+        await loop.create_datagram_endpoint(Collector, remote_addr=("dual.test", 9))
+    assert attempts == [socket.AF_INET6, socket.AF_INET]
+
+
+async def test_datagram_rejects_incompatible_families(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = running_loop()
+    monkeypatch.setattr(loop, "getaddrinfo", resolve_datagram)
+    with pytest.raises(ValueError, match="address information"):
+        await loop.create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0), remote_addr=("::1", 9))
+
+
+async def test_broadcast_uses_default_destination_but_accepts_other_senders() -> None:
+    loop = running_loop()
+    with socket.socket(type=socket.SOCK_DGRAM) as receiver, socket.socket(type=socket.SOCK_DGRAM) as responder:
+        receiver.bind(("127.0.0.1", 0))
+        receiver.setblocking(False)
+        responder.bind(("127.0.0.1", 0))
+        address = receiver.getsockname()
+        client, protocol = await loop.create_datagram_endpoint(
+            Collector, local_addr=("127.0.0.1", 0), remote_addr=address, allow_broadcast=True
+        )
+        try:
+            assert client.get_extra_info("peername") is None
+            client.sendto(b"discover")
+            data, sender = await asyncio.wait_for(loop.sock_recvfrom(receiver, 64), 2)
+            assert data == b"discover"
+            responder.sendto(b"offer", sender)
+            assert protocol.done is not None
+            assert await asyncio.wait_for(protocol.done, 2) == b"offer"
+            client.sendto(b"again", address)
+            assert await asyncio.wait_for(loop.sock_recv(receiver, 64), 2) == b"again"
+            with pytest.raises(ValueError):
+                client.sendto(b"wrong", responder.getsockname())
+        finally:
+            client.close()
 
 
 async def test_broadcast_is_applied() -> None:
@@ -469,6 +550,27 @@ async def test_port_reuse_is_not_enabled_during_adoption() -> None:
 async def test_an_address_must_be_a_host_port_pair() -> None:
     with pytest.raises(TypeError, match="host, port"):
         await running_loop().create_datagram_endpoint(Collector, local_addr="not-a-pair")
+    with pytest.raises(TypeError, match="host, port"):
+        await running_loop().create_datagram_endpoint(Collector, local_addr=("127.0.0.1", 0, 1))  # type: ignore[arg-type]
+
+
+async def test_close_from_error_received_reports_both_failed_datagrams() -> None:
+    class CloseOnError(Collector):
+        def error_received(self, exc: BaseException) -> None:
+            super().error_received(exc)
+            assert self.transport is not None
+            self.transport.close()
+
+    transport, protocol = await running_loop().create_datagram_endpoint(CloseOnError, local_addr=("127.0.0.1", 0))
+    try:
+        address = transport.get_extra_info("sockname")
+        for _ in range(2):
+            transport.sendto(bytes(70_000), address)
+        assert protocol.lost is not None
+        await asyncio.wait_for(protocol.lost, 2)
+        assert len(protocol.errors) == 2
+    finally:
+        transport.close()
 
 
 async def test_a_send_failure_reaches_error_received() -> None:
@@ -783,6 +885,7 @@ async def test_a_transport_that_fails_to_adopt_its_socket_view_is_aborted(
         _connected: bool,
         _protocol: asyncio.BaseProtocol,
         _extra: Mapping[str, object],
+        _broadcast_addr: None,
     ) -> RefusingTransport:
         nonlocal refusing
         refusing = RefusingTransport(fd)
