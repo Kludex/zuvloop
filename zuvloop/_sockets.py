@@ -94,7 +94,7 @@ class SocketOperations(LoopBase):
                 resolved = await self.getaddrinfo(host, port, family=sock.family, type=sock.type, proto=sock.proto)
                 target = resolved[0][4]
                 if len(target) == 4 and len(address) > 2:
-                    scope = address[3] if len(address) == 4 else target[3]
+                    scope = address[3] if len(address) == 4 and address[3] != 0 else target[3]
                     address = (target[0], target[1], address[2], scope)
                 else:
                     address = target
