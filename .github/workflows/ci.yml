@@ -451,7 +451,7 @@ jobs:
       # Walltime, not simulation: an event loop spends its time in syscalls and
       # polling, which instruction counting does not model.
       # The two process benchmarks are mostly kernel time and swing too much on a shared runner, so they stay out.
-      - uses: CodSpeedHQ/action@v5.8.1
+      - uses: CodSpeedHQ/action@v5.8.3
         with:
           mode: walltime
           run: >-
