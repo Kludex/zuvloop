@@ -52,6 +52,8 @@ jobs:
 
       - name: Install
         env:
+          # CPython 3.12.0 passes Clang's -fdebug-default-version=4 to extension builds.
+          CC: clang
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: uv sync --locked --python "$PYTHON_VERSION" --group dev --group bench
 

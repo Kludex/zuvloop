@@ -148,7 +148,7 @@ var str_loop: ?*py.Object = null;
 var str_name: ?*py.Object = null;
 var str_on_slow_callback: ?*py.Object = null;
 var task_type: ?*py.Object = null;
-var aio: *const AioCAPI = undefined;
+var aio: ?*const AioCAPI = null;
 
 // Prefix of aiocapi.h's version 1 capsule through Future_New.
 const AioCAPI = extern struct {
@@ -858,7 +858,8 @@ fn setDebug(self_obj: *py.Object, value: *py.Object) py.Error!*py.Object {
 }
 
 fn createFuture(self_obj: *py.Object) py.Error!*py.Object {
-    return aio.future_new(aio.state, self_obj) orelse py.Error.Python;
+    const api = aio.?;
+    return api.future_new(api.state, self_obj) orelse py.Error.Python;
 }
 
 fn createTask(
@@ -1438,9 +1439,10 @@ pub fn register(module: *py.Object) py.Error!void {
     const owner = c.PyImport_ImportModule("aiocapi._aiocapi") orelse return py.Error.Python;
     defer py.decref(owner);
     const capsule = c.PyCapsule_Import("aiocapi._aiocapi.CAPI", 0) orelse return py.Error.Python;
-    aio = @ptrCast(@alignCast(capsule));
-    if (aio.version != 1) return py.errRuntime("unsupported aiocapi version");
+    const api: *const AioCAPI = @ptrCast(@alignCast(capsule));
+    if (api.version != 1) return py.errRuntime("unsupported aiocapi version");
     if (c.PyModule_AddObjectRef(module, "_aiocapi", owner) < 0) return py.Error.Python;
+    aio = api;
     task_type = py.importFrom("asyncio", "Task") orelse return py.Error.Python;
 
     try dns.register();
