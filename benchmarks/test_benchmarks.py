@@ -380,6 +380,26 @@ def test_loop_iterations(benchmark: BenchmarkFixture, loop: asyncio.AbstractEven
 
 
 @pytest.mark.benchmark
+def test_create_future(benchmark: BenchmarkFixture, loop: asyncio.AbstractEventLoop) -> None:
+    async def work() -> None:
+        for _ in range(10_000):
+            loop.create_future()
+
+    benchmark(drive(loop, work))
+
+
+@pytest.mark.benchmark
+def test_future_wakeup(benchmark: BenchmarkFixture, loop: asyncio.AbstractEventLoop) -> None:
+    async def work() -> None:
+        for _ in range(10_000):
+            future: asyncio.Future[None] = loop.create_future()
+            loop.call_soon(future.set_result, None)
+            await future
+
+    benchmark(drive(loop, work))
+
+
+@pytest.mark.benchmark
 def test_tasks(benchmark: BenchmarkFixture, loop: asyncio.AbstractEventLoop) -> None:
     """Create, schedule and finish a batch of tasks that each yield once."""
 
