@@ -222,9 +222,6 @@ class LoopBase(_zuvloop.Loop, asyncio.AbstractEventLoop):  # type: ignore[misc]
 
     # -- futures and tasks -------------------------------------------------
 
-    def create_future(self) -> asyncio.Future[Any]:
-        return asyncio.Future(loop=self)
-
     if TYPE_CHECKING:
 
         def create_task[T](

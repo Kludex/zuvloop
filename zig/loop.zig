@@ -148,6 +148,18 @@ var str_loop: ?*py.Object = null;
 var str_name: ?*py.Object = null;
 var str_on_slow_callback: ?*py.Object = null;
 var task_type: ?*py.Object = null;
+var aio: *const AioCAPI = undefined;
+
+// Prefix of aiocapi.h's version 1 capsule through Future_New.
+const AioCAPI = extern struct {
+    state: *anyopaque,
+    version: c_int,
+    future_type: *c.PyTypeObject,
+    task_type: *c.PyTypeObject,
+    cancelled_error: *py.Object,
+    invalid_state_error: *py.Object,
+    future_new: *const fn (*anyopaque, *py.Object) callconv(.c) ?*py.Object,
+};
 
 pub inline fn asLoop(obj: *py.Object) *LoopObject {
     return @ptrCast(@alignCast(obj));
@@ -845,6 +857,10 @@ fn setDebug(self_obj: *py.Object, value: *py.Object) py.Error!*py.Object {
     return py.noneRef();
 }
 
+fn createFuture(self_obj: *py.Object) py.Error!*py.Object {
+    return aio.future_new(aio.state, self_obj) orelse py.Error.Python;
+}
+
 fn createTask(
     self_obj: *py.Object,
     args: []const ?*py.Object,
@@ -1349,6 +1365,7 @@ var methods = [_]c.PyMethodDef{
     py.methodNoArgs("is_closed", isClosed, "Return True once the loop is closed."),
     py.methodNoArgs("get_debug", getDebug, "Return the debug mode flag."),
     py.methodO("set_debug", setDebug, "Set the debug mode flag."),
+    py.methodNoArgsUnlocked("create_future", createFuture, "Create a future bound to this loop."),
     py.methodKwUnlocked("create_task", createTask, "Schedule a coroutine as a task."),
     py.methodO("set_task_factory", setTaskFactory, "Set the task factory."),
     py.methodNoArgs("get_task_factory", getTaskFactory, "Return the task factory."),
@@ -1418,6 +1435,12 @@ pub fn register(module: *py.Object) py.Error!void {
     str_loop = py.intern("loop") orelse return py.Error.Python;
     str_name = py.intern("name") orelse return py.Error.Python;
     str_on_slow_callback = py.intern("_on_slow_callback") orelse return py.Error.Python;
+    const owner = c.PyImport_ImportModule("aiocapi._aiocapi") orelse return py.Error.Python;
+    defer py.decref(owner);
+    const capsule = c.PyCapsule_Import("aiocapi._aiocapi.CAPI", 0) orelse return py.Error.Python;
+    aio = @ptrCast(@alignCast(capsule));
+    if (aio.version != 1) return py.errRuntime("unsupported aiocapi version");
+    if (c.PyModule_AddObjectRef(module, "_aiocapi", owner) < 0) return py.Error.Python;
     task_type = py.importFrom("asyncio", "Task") orelse return py.Error.Python;
 
     try dns.register();

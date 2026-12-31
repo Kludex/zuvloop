@@ -122,6 +122,7 @@ class Loop:
     slow_callback_duration: float
     slow_callback_cpu_time_enabled: bool
 
+    def create_future(self) -> asyncio.Future[Any]: ...
     def create_task[T](
         self,
         coro: Coroutine[Any, Any, T],

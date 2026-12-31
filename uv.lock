@@ -7,6 +7,11 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "aiocapi"
+version = "0.1.1"
+source = { git = "https://github.com/Vizonex/aiocapi?rev=222d969f7c82a47267b3d12428aff6907550a66c#222d969f7c82a47267b3d12428aff6907550a66c" }
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1890,6 +1895,7 @@ wheels = [
 name = "zuvloop"
 source = { editable = "." }
 dependencies = [
+    { name = "aiocapi" },
     { name = "opentelemetry-api" },
     { name = "typing-extensions" },
 ]
@@ -1920,6 +1926,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiocapi", git = "https://github.com/Vizonex/aiocapi?rev=222d969f7c82a47267b3d12428aff6907550a66c" },
     { name = "opentelemetry-api", specifier = ">=1.23" },
     { name = "typing-extensions", specifier = ">=4.15" },
 ]
